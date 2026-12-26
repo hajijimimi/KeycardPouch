@@ -17,7 +17,7 @@ Restart the SPT server and game after installing. Do not install it over the Chi
 
 - Client: English item slot/selector labels (Factory, Customs, Ground Zero, ... Other) and **Auto-Fill Keys** menu/notifications.
 - Server: English item name (`Keycard Pouch`), description, locale strings and server logs.
-- Client 1.4.1 and server 1.3.3 (includes the death-retention guard).
+- Client 1.4.1 and server 1.4.1 (includes the death-retention guard).
 
 Save compatibility: the English server intentionally keeps the original Chinese internal grid names (`LegacyGridTitles` in `source/KeycardPouch-EN/Server/Mod.cs`). EFT stores loose grid items' slotId using the grid Name; changing those names makes SPT move existing keys out of the pouch to the stash. Only the visible UI labels are translated.
 
@@ -28,7 +28,7 @@ Save compatibility: the English server intentionally keeps the original Chinese 
 - Automatic key classification by SPT's key handbook with fallback name matching
 - Right-click **Auto-Fill Keys** on the pouch: moves one copy of each key from stash into its map page
 - Pouch cannot be insured; legacy insured/returned pouches are cleaned from mail/insurance
-- Death-retention guard (server 1.3.3): snapshots the pouch subtree and restores missing pouch items after PMC death settlement
+- Death-retention guard (server 1.4.1): snapshots the pouch subtree and restores missing pouch items after PMC death settlement
 
 ## Build
 
@@ -43,4 +43,4 @@ dotnet build source/KeycardPouch-EN/Client/KeycardPouch.Client.csproj -c Release
 
 ## Notes
 
-- Target: SPT 5.0.x. Client plugin version 1.4.1; server module version 1.3.3.
+- Target: SPT 5.0.x. Client plugin version 1.4.1; server module version 1.4.1.
