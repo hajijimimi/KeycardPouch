@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
+using Comfort.Common;
 using Diz.LanguageExtensions;
+using EFT;
 using EFT.Communications;
 using EFT.InventoryLogic;
 using EFT.UI;
@@ -71,15 +73,24 @@ namespace KeycardPouch
                 return;
             }
 
-            var controller = ui != null ? ui._inventoryController as BackEndInventoryController : null;
+            InventoryController controller = ui != null ? ui._inventoryController : null;
+            var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+            if (controller == null && world != null && world.MainPlayer != null)
+                controller = world.MainPlayer.InventoryController;
+
             var inventory = controller != null ? controller.Inventory : null;
-            var stash = inventory != null ? inventory.Stash : null;
             var equipment = inventory != null ? inventory.Equipment : null;
-            if (controller == null || stash == null || equipment == null)
+            if (controller == null || equipment == null)
             {
-                Notify("Key auto-fill failed: you are not in the stash screen.", true);
+                Notify("Key auto-fill failed: inventory is not available.", true);
                 return;
             }
+
+            // The stash is only reachable in the hideout/menu. In a raid the one-click
+            // button must scan carried equipment only, never the inaccessible stash.
+            Stash stash = null;
+            if (world == null || world is HideoutGameWorld)
+                stash = inventory.Stash;
 
             CompoundItem pouch = null;
             foreach (var candidate in equipment.GetAllItems())
@@ -134,7 +145,7 @@ namespace KeycardPouch
             }
         }
 
-        private static async Task<Summary> FillAsync(BackEndInventoryController controller, Stash stash, ContainerCollection equipment, CompoundItem pouch)
+        private static async Task<Summary> FillAsync(InventoryController controller, ContainerCollection stash, ContainerCollection equipment, CompoundItem pouch)
         {
             var summary = new Summary();
 
@@ -161,6 +172,8 @@ namespace KeycardPouch
 
             void CollectCandidates(ContainerCollection source, ref int scanned)
             {
+                if (source == null)
+                    return;
                 foreach (var item in source.GetAllItemsFromCollection())
                 {
                     scanned++;
@@ -285,7 +298,24 @@ namespace KeycardPouch
             return summary;
         }
 
-        private static bool Accepts(Grid grid, string templateId)
+        internal static CompoundItem FindPouch(ContainerCollection equipment)
+        {
+            if (equipment == null)
+                return null;
+
+            foreach (var candidate in equipment.GetAllItemsFromCollection())
+            {
+                if (candidate is CompoundItem compound
+                    && string.Equals(compound.StringTemplateId, Plugin.PouchTemplateId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return compound;
+                }
+            }
+
+            return null;
+        }
+
+        internal static bool Accepts(Grid grid, string templateId)
         {
             var filters = grid.Filters;
             if (filters == null)

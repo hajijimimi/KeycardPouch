@@ -19,7 +19,7 @@ using UnityEngine.UI;
 
 namespace KeycardPouch
 {
-    [BepInPlugin("local.spt.keycardpouch", "Keycard Pouch", "1.4.2")]
+    [BepInPlugin("local.spt.keycardpouch", "Keycard Pouch", "1.5.0")]
     [BepInDependency("com.sptushonka.core")]
     [BepInProcess("EscapeFromTarkov.exe")]
     public sealed class Plugin : BasePlugin
@@ -33,7 +33,7 @@ namespace KeycardPouch
             Log = base.Log;
             // UI Fixes compatibility is intentionally disabled for this 5.0 port.
             new PatchManager(this, true).EnablePatches();
-            Log.LogInfo("Loaded (SPT 5.0, UI Fixes dependency removed). The key pouch appears as a real slot between the backpack and secure container.");
+            Log.LogInfo("Loaded (SPT 5.0, UI Fixes dependency removed). The key pouch appears as a real slot after the secure container.");
         }
 
         // GridWindow and the inline container preview both build through ContainedGridsView.Show.
@@ -254,7 +254,7 @@ namespace KeycardPouch
             view.gameObject.AddComponent<PouchSlotMarker>();
             view.gameObject.SetActive(true);
             view.transform.SetParent(parent, false);
-            view.transform.SetSiblingIndex(Math.Min(backpack.transform.GetSiblingIndex(), secure.transform.GetSiblingIndex()) + 1);
+            view.transform.SetSiblingIndex(secure.transform.GetSiblingIndex() + 1);
 
             var skills = backpack.Skills;
             var insurance = backpack.InsuranceCompany;
@@ -271,7 +271,7 @@ namespace KeycardPouch
             view.name = SlotObjectName;
             LockItemCard(view, container);
             LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)parent);
-            Plugin.Log.LogInfo("Key pouch slot inserted between the backpack and secure container.");
+            Plugin.Log.LogInfo("Key pouch slot inserted after the secure container.");
         }
 
         private static void LockItemCard(SlotView view, Item pouch)

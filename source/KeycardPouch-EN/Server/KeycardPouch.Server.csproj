@@ -10,7 +10,7 @@
     <LangVersion>preview</LangVersion>
     <AssemblyName>KeycardPouch.Server</AssemblyName>
     <RootNamespace>KeycardPouch</RootNamespace>
-    <Version>1.4.2</Version>
+    <Version>1.5.0</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\</OutputPath>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

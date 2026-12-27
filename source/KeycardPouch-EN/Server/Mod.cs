@@ -23,7 +23,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Keycard Pouch";
     public string Author { get; init; } = "local";
     public List<string> Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.4.2", false);
+    public SemanticVersioning.Version Version { get; init; } = new("1.5.0", false);
     public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0", false);
     public bool HasPrepatcher { get; init; }
     public List<string> Incompatibilities { get; init; }
@@ -147,6 +147,24 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
         {
             Console.WriteLine("[KeycardPouch] Failed to mount the death-retention patch: " + ex);
         }
+        try
+        {
+            var inRaidHelperType = AccessTools.TypeByName("SPTarkov.Server.Core.Helpers.InRaid.InRaidHelper");
+            var isItemKept = inRaidHelperType != null ? AccessTools.Method(inRaidHelperType, "IsItemKeptAfterDeath") : null;
+            if (isItemKept != null)
+            {
+                harmony.Patch(isItemKept, prefix: new HarmonyMethod(typeof(DeathGuard), nameof(DeathGuard.KeepPouchItems)));
+                Console.WriteLine("[KeycardPouch] Death item-exemption patch mounted (IsItemKeptAfterDeath).");
+            }
+            else
+            {
+                Console.WriteLine("[KeycardPouch] IsItemKeptAfterDeath not found; death item-exemption patch was not mounted.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[KeycardPouch] Failed to mount the death item-exemption patch: " + ex);
+        }
         ProfileLoadPatch.Loader = this;
         EnsureAll();
         return Task.CompletedTask;
@@ -215,7 +233,7 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
         {
             Name = "Keycard Pouch",
             ShortName = "Keycard Pouch",
-            Description = "Seats between your backpack and secure container. Each map page has 30 cells for keys from that map; Other and Other 2–5 accept any keys.",
+            Description = "Sits after the secure container. Each map page has 30 cells for keys from that map; Other and Other 2–5 accept any keys.",
             Width = 1,
             Height = 1,
             Weight = 0.1,
@@ -253,7 +271,7 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
         }
 
         AddLocales();
-        Console.WriteLine("[KeycardPouch] Templates written. Restart the client; the key pouch will appear between the backpack and secure container.");
+        Console.WriteLine("[KeycardPouch] Templates written. Restart the client; the key pouch will appear after the secure container.");
     }
 
     private static Dictionary<string, List<string>> GroupKeys(IReadOnlyDictionary<MongoId, TemplateItem> items, IReadOnlyDictionary<string, string> handbookParents)
@@ -443,7 +461,7 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
 
                 locale[PouchId + " Name"] = "Keycard Pouch";
                 locale[PouchId + " ShortName"] = "Keycard Pouch";
-                locale[PouchId + " Description"] = "Locked between your backpack and secure container. Each map page has 30 cells, and a key can only go into its own map's page; Other and Other 2–5 accept any key.";
+                locale[PouchId + " Description"] = "Locked after your secure container. Each map page has 30 cells, and a key can only go into its own map's page; Other and Other 2–5 accept any key.";
 
                 return locale;
             });
@@ -723,10 +741,16 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
     {
         [ThreadStatic]
         private static List<Item> _preRaidPouch;
+        [ThreadStatic]
+        private static List<Item> _clientPouch;
+        [ThreadStatic]
+        private static HashSet<string> _keepPouchIds;
 
-        public static void Prefix(SptProfile fullServerProfile, bool isDead)
+        public static void Prefix(SptProfile fullServerProfile, bool isDead, EndLocalRaidRequestData request)
         {
             _preRaidPouch = null;
+            _clientPouch = null;
+            _keepPouchIds = null;
             if (!isDead)
             {
                 return;
@@ -740,12 +764,59 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
             {
                 Console.WriteLine("[KeycardPouch] Failed to save the pre-death pouch snapshot: " + ex);
             }
+
+            // Capture the client's post-raid pouch BEFORE the original method copies the
+            // inventory into the server profile and DeleteInventory mutates/removes items.
+            try
+            {
+                _clientPouch = CapturePouchTree(request?.Results?.Profile);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[KeycardPouch] Failed to capture the pre-settlement client pouch: " + ex.Message);
+            }
+
+            var keep = new HashSet<string>();
+            if (_preRaidPouch != null)
+            {
+                foreach (var item in _preRaidPouch)
+                {
+                    keep.Add(item.Id.ToString());
+                }
+            }
+            if (_clientPouch != null)
+            {
+                foreach (var item in _clientPouch)
+                {
+                    keep.Add(item.Id.ToString());
+                }
+            }
+            _keepPouchIds = keep;
+            Console.WriteLine($"[KeycardPouch] Death precheck captured {_preRaidPouch?.Count ?? 0} pre-raid and {_clientPouch?.Count ?? 0} client post-raid pouch item(s).");
+        }
+
+        // IsItemKeptAfterDeath is called by SPT's DeleteInventory for every item. Exempt the
+        // pouch and everything inside it so keys obtained during this raid are not stripped by
+        // the normal death cleanup before our postfix can restore anything.
+        public static bool KeepPouchItems(PmcData pmcData, Item itemToCheck, ref bool __result)
+        {
+            var keep = _keepPouchIds;
+            if (keep != null && itemToCheck != null && keep.Contains(itemToCheck.Id.ToString()))
+            {
+                __result = true;
+                return false;
+            }
+
+            return true;
         }
 
         public static void Postfix(SptProfile fullServerProfile, bool isDead, EndLocalRaidRequestData request)
         {
             var preRaidPouch = _preRaidPouch;
+            var clientPouch = _clientPouch;
             _preRaidPouch = null;
+            _clientPouch = null;
+            _keepPouchIds = null;
             if (!isDead)
             {
                 return;
@@ -767,15 +838,20 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                 }
 
                 var candidates = new List<Item>();
-                // Prefer the client's post-raid pouch (it may contain keys picked up
-                // during the raid), then fall back to the server pre-raid snapshot.
-                try
+                if (clientPouch != null)
                 {
-                    candidates.AddRange(CapturePouchTree(request?.Results?.Profile));
+                    candidates.AddRange(clientPouch);
                 }
-                catch (Exception ex)
+                else
                 {
-                    Console.WriteLine("[KeycardPouch] Failed to read the client post-raid pouch: " + ex.Message);
+                    try
+                    {
+                        candidates.AddRange(CapturePouchTree(request?.Results?.Profile));
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("[KeycardPouch] Failed to read the client post-raid pouch: " + ex.Message);
+                    }
                 }
 
                 if (preRaidPouch != null)
