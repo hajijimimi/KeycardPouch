@@ -6,7 +6,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>KeycardPouch.Client</AssemblyName>
     <RootNamespace>KeycardPouch</RootNamespace>
-    <Version>1.4.1</Version>
+    <Version>1.4.2</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\</OutputPath>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

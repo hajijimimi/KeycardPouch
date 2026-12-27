@@ -101,7 +101,7 @@ namespace KeycardPouch
             _running = true;
             try
             {
-                var summary = await FillAsync(controller, stash, pouch);
+                var summary = await FillAsync(controller, stash, equipment, pouch);
                 if (summary.Moved > 0)
                 {
                     Plugin.Log.LogInfo("KeycardPouch auto-fill: moved=" + summary.Moved
@@ -134,7 +134,7 @@ namespace KeycardPouch
             }
         }
 
-        private static async Task<Summary> FillAsync(BackEndInventoryController controller, Stash stash, CompoundItem pouch)
+        private static async Task<Summary> FillAsync(BackEndInventoryController controller, Stash stash, ContainerCollection equipment, CompoundItem pouch)
         {
             var summary = new Summary();
 
@@ -148,21 +148,41 @@ namespace KeycardPouch
                 mapPages = grids.Length;
 
             var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var ownedItem in pouch.GetAllItems())
+            foreach (var ownedItem in pouch.GetAllItemsFromCollection())
             {
                 if (ownedItem != null && !string.IsNullOrEmpty(ownedItem.StringTemplateId))
                     owned.Add(ownedItem.StringTemplateId);
             }
 
             var candidates = new List<Item>();
-            foreach (var item in stash.GetAllItems())
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var stashScanned = 0;
+            var equipmentScanned = 0;
+
+            void CollectCandidates(ContainerCollection source, ref int scanned)
             {
-                if (item == null || string.IsNullOrEmpty(item.StringTemplateId))
-                    continue;
-                if (owned.Contains(item.StringTemplateId))
-                    continue;
-                candidates.Add(item);
+                foreach (var item in source.GetAllItemsFromCollection())
+                {
+                    scanned++;
+                    if (item == null || string.IsNullOrEmpty(item.StringTemplateId) || item == pouch)
+                        continue;
+                    if (string.Equals(item.StringTemplateId, Plugin.PouchTemplateId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (owned.Contains(item.StringTemplateId))
+                        continue;
+                    if (seen.Add(item.Id))
+                        candidates.Add(item);
+                }
             }
+
+            // GetAllItems() only visits the top level. GetAllItemsFromCollection() walks
+            // nested containers too (key tools/cases in the stash, backpacks, pockets,
+            // secure containers and other equipped gear on the character).
+            CollectCandidates(stash, ref stashScanned);
+            CollectCandidates(equipment, ref equipmentScanned);
+
+            Plugin.Log.LogInfo("KeycardPouch auto-fill: scanned stash=" + stashScanned
+                + ", equipment=" + equipmentScanned + ", candidates=" + candidates.Count);
 
             foreach (var item in candidates)
             {

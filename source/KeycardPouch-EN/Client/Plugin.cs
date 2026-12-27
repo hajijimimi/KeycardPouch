@@ -19,7 +19,7 @@ using UnityEngine.UI;
 
 namespace KeycardPouch
 {
-    [BepInPlugin("local.spt.keycardpouch", "Keycard Pouch", "1.4.1")]
+    [BepInPlugin("local.spt.keycardpouch", "Keycard Pouch", "1.4.2")]
     [BepInDependency("com.sptushonka.core")]
     [BepInProcess("EscapeFromTarkov.exe")]
     public sealed class Plugin : BasePlugin
