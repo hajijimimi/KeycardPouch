@@ -1,38 +1,57 @@
-# KeycardPouch — English Edition (SPT 5.0)
+# KeycardPouch — Bilingual Edition (SPT 5.0)
 
-Version **1.5.0** — client **1.5.0** / server **1.5.0**
+Version **1.5.2** — client **1.5.2** / server **1.5.2**
+
+Download: [`dist/KeycardPouch-1.5.2.zip`](dist/KeycardPouch-1.5.2.zip)
+
+## Who should update?
+
+**This update is only for players who have actually experienced keys in the keycard pouch dropping after death.** If keys have never gone missing for you after death, **ordinary players do not need to update**; the previous 1.5.0 release remains usable.
+
+A small number of players have reported keys being lost after death. The cause is **not confirmed**. It may be a bug caused by a conflict with some other mod, but I cannot identify which mod: I do not have those mods installed, and only a few players have mentioned this issue. This update is a safety fallback for affected players, not a confirmed fix for a specific mod conflict.
+
+## 谁需要更新
+
+**本次更新只针对少数确实遇到过“死亡后卡包里的钥匙丢失”的玩家。没有遇到这个问题的普通玩家无需更新**，继续使用原来的 1.5.0 即可。
+
+死亡后钥匙丢失可能是某些 mod 冲突导致的 bug，但目前**无法确认原因**。我没有安装那些 mod，只有少数玩家反馈过这个问题。因此本次不是针对某个已确认冲突的修复，而是为受影响玩家增加的一层兜底保护。
+
+## Changes in 1.5.2
+
+- **In-raid key journal:** while a raid is active, the client keeps a record of the keys currently in the pouch. This covers both manually dragged keys and keys placed with Auto-Fill Keys.
+- **Silent restoration after death:** at death settlement, if a recorded key's item ID is actually missing, the server rebuilds it into the pouch. If the key is still present, nothing is changed.
+- **No notification:** restoration does not show a pop-up, chat message or other in-game notice.
+- **In-raid only:** nothing is recorded in the hideout or outside a raid. The record is cleared after every raid settlement, including successful extracts.
+- **Bilingual client and server:** the same package supports Chinese and English. Visible UI text follows the current game language while internal grid names and save data stay compatible with previous versions.
+
+## 1.5.2 更新内容
+
+- **战局内钥匙记录：** 战局进行中，客户端会记录卡包里当前的钥匙；手动拖入和一键填入都包括在内。
+- **死亡后静默补回：** 死亡结算时，如果记录中的某把钥匙真正丢失，服务端会把它重建并放回卡包；没有丢失就不改动。
+- **不弹提示：** 补回过程不会显示弹窗、聊天消息或其它游戏内提示。
+- **只记录战局内：** 藏身处和战局外不记录；每次战局结算后都会清空记录，成功撤离也会清空。
+- **客户端和服务端中英双语：** 同一个发布包同时支持中文和英文，可见界面跟随当前游戏语言；内部格子名称和存档格式保持兼容。
 
 ## Contents
 
-- `BepInEx/plugins/KeycardPouch/KeycardPouch.Client.dll` — English client 1.5.0
+The release archive contains:
+
+- `BepInEx/plugins/KeycardPouch/KeycardPouch.Client.dll` — bilingual client 1.5.2
 - `BepInEx/plugins/KeycardPouch/keycard-pouch.png`
-- `SPT_Runtime/user/mods/KeycardPouch/KeycardPouch.Server.dll` — English server 1.5.0 (includes death-retention fixes)
-
-## Changes in 1.5.0
-
-- The key pouch slot is now shown **after the secure container** instead of between the backpack and the secure container.
-- **Auto-Fill Keys** now works both in the hideout/stash and **inside a raid**.
-  - In the hideout it scans the stash containers and carried equipment.
-  - In a raid it scans carried equipment only (pockets, backpack, secure container, etc.).
-  - It never accesses the stash from a raid.
-- Auto-Fill never moves a second key of a template that is already in the pouch, so the pouch cannot get duplicate keys through auto-fill.
-- Automatic pickup on item acquisition was removed; filling is user-triggered via the **Auto-Fill Keys** button.
-- Death retention now snapshots the client post-raid pouch before settlement and marks all pouch-tree items as kept during SPT's death cleanup. Pre-raid snapshot restoration remains as a fallback.
-- Client and server versions are both 1.5.0.
+- `SPT_Runtime/user/mods/KeycardPouch/KeycardPouch.Server.dll` — bilingual server 1.5.2 (includes the raid-journal safeguard)
+- `README-KeycardPouch.md` and `LICENSE`
 
 ## Install
 
-Extract the archive into the SPT 5.0 root folder, replacing an older KeycardPouch installation, then restart the server and game.
+Extract the archive into the SPT 5.0 root folder, replacing an older KeycardPouch installation. Update **both** the client and server DLLs, then fully restart the server and the game.
 
-Both editions share the same plugin GUID and item template IDs. Do not install the Chinese and English editions at the same time.
+This package replaces the separate English and Chinese editions. They share the same plugin GUID and item template IDs, so do not install multiple editions at the same time.
+
+将压缩包解压到 SPT 5.0 根目录并覆盖旧文件。请同时更新客户端和服务端 DLL，然后完全重启服务端与游戏。不要与单独的中文版或英文版同时安装。
 
 ## Save compatibility
 
-The server intentionally keeps the original Chinese internal grid names (`LegacyGridTitles` in `source/KeycardPouch-EN/Server/Mod.cs`). EFT stores a grid item's slot ID using the grid Name, so changing these internal names makes SPT move existing keys out of the pouch. Only the visible UI labels are translated.
-
-## License
-
-MIT License. Anyone is welcome to continue modifying, forking, translating, or redistributing this mod — no permission is required.
+The mod keeps the original internal grid names (`LegacyGridTitles` in the server source). Existing pouches, keys, item IDs and grid IDs remain compatible. Only the visible UI labels are localized.
 
 ## Build
 
@@ -41,6 +60,10 @@ Requirements: .NET 10 SDK, SPT 5.0 server/client libraries and the NuGet package
 The server csproj looks for SPT server libraries under the `SPTRuntimeDir` MSBuild property (default `C:\SPT\SPT_Runtime`). Override it for your installation, for example:
 
 ```powershell
-dotnet build source/KeycardPouch-EN/Server/KeycardPouch.Server.csproj -c Release -p:SPTRuntimeDir="D:\SPT\SPT_Runtime"
-dotnet build source/KeycardPouch-EN/Client/KeycardPouch.Client.csproj -c Release
+dotnet build source/KeycardPouch/Server/KeycardPouch.Server.csproj -c Release -p:SPTRuntimeDir="D:\SPT\SPT_Runtime"
+dotnet build source/KeycardPouch/Client/KeycardPouch.Client.csproj -c Release
 ```
+
+## License
+
+MIT License. Anyone is welcome to continue modifying, forking, translating, or redistributing this mod without needing separate permission.

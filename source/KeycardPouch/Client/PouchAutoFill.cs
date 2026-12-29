@@ -37,7 +37,7 @@ namespace KeycardPouch
 
                 interactions.AddDynamicInteraction(
                     "KeycardPouch.AutoFillKeys",
-                    "Auto-Fill Keys",
+                    PouchLocalization.T("一键填入钥匙", "Auto-Fill Keys"),
                     (Action)(() => PouchAutoFill.Start(__instance)),
                     null);
             }
@@ -69,7 +69,7 @@ namespace KeycardPouch
         {
             if (_running)
             {
-                Notify("Key auto-fill is already running. Please wait.", true);
+                Notify(PouchLocalization.T("钥匙自动填入正在进行，请稍候。", "Key auto-fill is already running. Please wait."), true);
                 return;
             }
 
@@ -82,7 +82,7 @@ namespace KeycardPouch
             var equipment = inventory != null ? inventory.Equipment : null;
             if (controller == null || equipment == null)
             {
-                Notify("Key auto-fill failed: inventory is not available.", true);
+                Notify(PouchLocalization.T("钥匙自动填入失败：当前物品栏不可用。", "Key auto-fill failed: inventory is not available."), true);
                 return;
             }
 
@@ -105,7 +105,7 @@ namespace KeycardPouch
 
             if (pouch == null || pouch.Grids == null || pouch.Grids.Length == 0)
             {
-                Notify("Key auto-fill failed: key pouch not found.", true);
+                Notify(PouchLocalization.T("钥匙自动填入失败：找不到钥匙卡包。", "Key auto-fill failed: key pouch not found."), true);
                 return;
             }
 
@@ -120,9 +120,9 @@ namespace KeycardPouch
                         + ", noMatchingMap=" + summary.NoMatchingMap
                         + ", noRoom=" + summary.NoRoom
                         + ", failed=" + summary.Failed);
-                    var message = "Key auto-fill complete: added " + summary.Moved + " key(s).";
+                    var message = PouchLocalization.T("钥匙自动填入完成：放入 ", "Key auto-fill complete: added ") + summary.Moved + PouchLocalization.T(" 把。", " key(s).");
                     if (summary.NoRoom > 0)
-                        message += " " + summary.NoRoom + " key(s) skipped because their map page is full.";
+                        message += PouchLocalization.T(" 对应地图栏位已满 ", " ") + summary.NoRoom + PouchLocalization.T(" 把。", " key(s) skipped because their map page is full.");
                     Notify(message, false);
                 }
                 else
@@ -131,13 +131,13 @@ namespace KeycardPouch
                         + ", noMatchingMap=" + summary.NoMatchingMap
                         + ", noRoom=" + summary.NoRoom
                         + ", failed=" + summary.Failed);
-                    Notify("No keys to auto-fill: they may already be in the pouch, or their map pages are full.", true);
+                    Notify(PouchLocalization.T("没有可自动填入的钥匙：仓库里的钥匙可能已拥有，或对应地图栏位已满。", "No keys to auto-fill: they may already be in the pouch, or their map pages are full."), true);
                 }
             }
             catch (Exception exception)
             {
                 Plugin.Log.LogError("Key auto-fill error: " + exception);
-                Notify("Key auto-fill failed and stopped. See the BepInEx log for details.", true);
+                Notify(PouchLocalization.T("钥匙自动填入出错，已停止。详情请看 BepInEx 日志。", "Key auto-fill failed and stopped. See the BepInEx log for details."), true);
             }
             finally
             {
@@ -151,9 +151,7 @@ namespace KeycardPouch
 
             // Map pages come first in MapTitles (and in pouch.Grids): Factory...Ground Zero, Labyrinth, Terminal, Icebreaker,
             // then Other and Other 2-Other 5. Only the specific map pages are auto-fill targets.
-            var mapPages = Array.IndexOf(PouchMapsUi.MapTitles, "Other");
-            if (mapPages < 0)
-                mapPages = PouchMapsUi.MapTitles.Length;
+            var mapPages = PouchMapsUi.SpecificMapCount;
             var grids = pouch.Grids;
             if (mapPages > grids.Length)
                 mapPages = grids.Length;
@@ -293,6 +291,7 @@ namespace KeycardPouch
                 owned.Add(item.StringTemplateId);
                 summary.Moved++;
                 Plugin.Log.LogInfo("KeycardPouch auto-fill: " + item.StringTemplateId + " -> " + PouchMapsUi.MapTitles[targetIndex]);
+                PouchRaidJournal.Observe(pouch, true);
             }
 
             return summary;

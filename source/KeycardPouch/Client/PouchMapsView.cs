@@ -17,12 +17,27 @@ namespace KeycardPouch
         // Grid ids are built by the server as <prefix><index + 0x10>.
         private const string GridIdPrefix = "6a1f0c0e0a11a000000000";
 
-        internal static readonly string[] MapTitles =
+        // Index 13 ("Other"/"其他") is the start of the non-map filler pages.
+        // Auto-fill only targets the specific-map pages before this index.
+        internal const int SpecificMapCount = 14;
+
+        private static readonly string[] EnglishMapTitles =
         {
             "Factory", "Customs", "Woods", "Shoreline", "Interchange", "Reserve",
             "Lighthouse", "Streets", "The Lab", "Ground Zero", "Labyrinth", "Terminal", "Icebreaker", "Other",
             "Other 2", "Other 3", "Other 4", "Other 5",
         };
+
+        private static readonly string[] ChineseMapTitles =
+        {
+            "工厂", "海关", "森林", "海岸线", "立交桥", "储备站",
+            "灯塔", "街区", "实验室", "中心区", "迷宫", "航站", "破冰船", "其他",
+            "其他2", "其他3", "其他4", "其他5",
+        };
+
+        // The saved grid names/IDs stay language-neutral; only the rendered labels follow
+        // EFT's current language, so a profile created under one edition works in the other.
+        internal static string[] MapTitles => PouchLocalization.IsChinese ? ChineseMapTitles : EnglishMapTitles;
 
         public static void Apply(ContainedGridsView view, CompoundItem item, GridView[] grids)
         {
@@ -44,7 +59,7 @@ namespace KeycardPouch
                     layout = view.gameObject.AddComponent<PouchMapsView>();
                 }
 
-                layout.Build(grids);
+                layout.Build(item, grids);
             }
             catch (Exception exception)
             {
@@ -123,6 +138,7 @@ namespace KeycardPouch
         private SlotView _slotView;
         private LayoutElement _slotElement;
         private GridView[] _grids;
+        private CompoundItem _pouch;
         private TMP_FontAsset _font;
         private int _selectedIndex;
         private bool _gridVisible;
@@ -142,14 +158,16 @@ namespace KeycardPouch
         // Collapsing the grid shrinks the whole block so the secure container moves up.
         private float CurrentHeight => _gridVisible ? ContentHeight : SelectorHeight;
 
-        public void Build(GridView[] grids)
+        public void Build(CompoundItem pouch, GridView[] grids)
         {
             EnsureUi();
             var window = GetComponentInParent<GridWindow>();
             _slotView = GetComponentInParent<SlotView>();
             _slotElement = null;
             _inline = window == null && _slotView != null;
+            _pouch = pouch;
             _grids = grids;
+            PouchRaidJournal.Observe(_pouch, true);
 
             var valid = new List<GridView>();
             foreach (var grid in grids)
@@ -346,7 +364,7 @@ namespace KeycardPouch
         {
             var grid = gridView.Grid;
             var mapIndex = PouchMapsUi.ResolveMapIndex(grid.ID, gridIndex);
-            var title = mapIndex >= 0 ? PouchMapsUi.MapTitles[mapIndex] : "Grid " + (gridIndex + 1);
+            var title = mapIndex >= 0 ? PouchMapsUi.MapTitles[mapIndex] : PouchLocalization.T("网格 ", "Grid ") + (gridIndex + 1);
             var count = grid.Items.Count();
             var capacity = grid.GridWidth * grid.GridHeight;
 
@@ -444,7 +462,7 @@ namespace KeycardPouch
                 var label = labelObject.AddComponent<TextMeshProUGUI>();
                 ConfigureText(label);
                 label.fontSize = 12f;
-                label.text = "Auto-Fill Keys";
+                label.text = PouchLocalization.T("一键填入钥匙", "Auto-Fill Keys");
                 label.alignment = TextAlignmentOptions.MidlineLeft;
                 label.color = new Color32(241, 211, 132, 255);
 
@@ -536,6 +554,10 @@ namespace KeycardPouch
 
         private void Update()
         {
+            // Records only while in a raid. The journal tracks the pouch's current keys,
+            // including manual drags and the one-click auto-fill path.
+            PouchRaidJournal.Observe(_pouch);
+
             if (_grids == null || Time.unscaledTime < _nextCountRefresh) return;
             _nextCountRefresh = Time.unscaledTime + 0.5f;
 
@@ -555,6 +577,19 @@ namespace KeycardPouch
             }
 
             if (changed) ApplyState(_grids);
+        }
+
+        private void OnDestroy()
+        {
+            // Catch a key that was moved in just before the inventory window closed.
+            try
+            {
+                PouchRaidJournal.Observe(_pouch, true);
+            }
+            catch
+            {
+                // The game may already be tearing down the raid inventory.
+            }
         }
 
         // Some container layouts reposition or rescale grids after Show; keep the arrangement stable.

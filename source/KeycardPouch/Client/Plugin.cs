@@ -19,7 +19,7 @@ using UnityEngine.UI;
 
 namespace KeycardPouch
 {
-    [BepInPlugin("local.spt.keycardpouch", "Keycard Pouch", "1.5.0")]
+[BepInPlugin("local.spt.keycardpouch", "Keycard Pouch / 钥匙卡包", "1.5.2")]
     [BepInDependency("com.sptushonka.core")]
     [BepInProcess("EscapeFromTarkov.exe")]
     public sealed class Plugin : BasePlugin
@@ -31,6 +31,7 @@ namespace KeycardPouch
         public override void Load()
         {
             Log = base.Log;
+            PouchRaidJournal.ClearOnGameStart();
             // UI Fixes compatibility is intentionally disabled for this 5.0 port.
             new PatchManager(this, true).EnablePatches();
             Log.LogInfo("Loaded (SPT 5.0, UI Fixes dependency removed). The key pouch appears as a real slot after the secure container.");

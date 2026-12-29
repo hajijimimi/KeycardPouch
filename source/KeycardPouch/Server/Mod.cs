@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using HarmonyLib;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
@@ -14,16 +15,17 @@ using SPTarkov.Server.Core.Models.Spt.Mod;
 using SPTarkov.Server.Core.Models.Spt.Tables;
 using SPTarkov.Server.Core.Servers;
 using SPTarkov.Server.Core.Services.Commerce;
+using SPTarkov.Server.Core.Utils;
 
 namespace KeycardPouch;
 
 public record ModMetadata : IModMetadata
 {
     public string ModGuid { get; init; } = "local.spt.keycardpouch";
-    public string Name { get; init; } = "Keycard Pouch";
+    public string Name { get; init; } = "Keycard Pouch / 钥匙卡包";
     public string Author { get; init; } = "local";
     public List<string> Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.5.0", false);
+    public SemanticVersioning.Version Version { get; init; } = new("1.5.2", false);
     public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0", false);
     public bool HasPrepatcher { get; init; }
     public List<string> Incompatibilities { get; init; }
@@ -33,7 +35,7 @@ public record ModMetadata : IModMetadata
 }
 
 [Injectable(InjectionType.Singleton, OnLoadOrder.Preload)]
-public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServer saveServer) : IOnLoad, IOnUpdate
+public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServer saveServer, JsonUtil jsonUtil) : IOnLoad, IOnUpdate
 {
     public const string PouchId = "6a1f0c0e0a11a00000000001";
     public const string HolderGridId = "6a1f0c0e0a11a00000000002";
@@ -108,6 +110,7 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
+        RaidJournalStore.Json = jsonUtil;
         BuildTemplates();
         _databaseReady = true;
         var harmony = new Harmony("local.spt.keycardpouch");
@@ -448,10 +451,16 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
             return;
         }
 
-        foreach (var lazy in locales.Global.Values)
+        foreach (var localization in locales.Global)
         {
             // Each language table is rebuilt when read, so direct edits are thrown away.
-            // A transformer runs on every rebuild and survives.
+            // A transformer runs on every rebuild and survives. SPT's Simplified Chinese
+            // locale file is "ch"; all other locales receive the English display strings.
+            var normalized = (localization.Key ?? string.Empty).Trim().ToLowerInvariant();
+            var chinese = normalized == "ch" || normalized == "cn" || normalized == "chs"
+                || normalized.StartsWith("zh", StringComparison.Ordinal)
+                || normalized.Contains("chinese");
+            var lazy = localization.Value;
             lazy.AddTransformer(locale =>
             {
                 if (locale == null)
@@ -459,9 +468,11 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                     return locale;
                 }
 
-                locale[PouchId + " Name"] = "Keycard Pouch";
-                locale[PouchId + " ShortName"] = "Keycard Pouch";
-                locale[PouchId + " Description"] = "Locked after your secure container. Each map page has 30 cells, and a key can only go into its own map's page; Other and Other 2–5 accept any key.";
+                locale[PouchId + " Name"] = chinese ? "钥匙卡包" : "Keycard Pouch";
+                locale[PouchId + " ShortName"] = chinese ? "钥匙卡包" : "Keycard Pouch";
+                locale[PouchId + " Description"] = chinese
+                    ? "锁在安全箱后面。每个地图 30 个格子，钥匙只能放进自己地图的格子；其他、其他2 到其他5 可以放任意钥匙。"
+                    : "Locked after your secure container. Each map page has 30 cells, and a key can only go into its own map's page; Other and Other 2–5 accept any key.";
 
                 return locale;
             });
@@ -732,6 +743,185 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
     }
 
     /// <summary>
+    /// Client-written snapshot of the keys that were in the pouch during the raid.
+    /// Used only during a death settlement: missing item IDs are rebuilt into the pouch,
+    /// while transfers that survive normally are left untouched. The file is removed at
+    /// every raid settlement, including successful extracts.
+    /// </summary>
+    private static class RaidJournalStore
+    {
+        internal static JsonUtil? Json;
+
+        private static readonly JsonSerializerOptions ReadOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            AllowTrailingCommas = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+        };
+
+        private static string JournalPath => System.IO.Path.Combine(
+            System.IO.Path.GetDirectoryName(typeof(PouchLoader).Assembly.Location) ?? ".",
+            "raid-journal.json");
+
+        internal static List<JournalKey> Read()
+        {
+            try
+            {
+                if (!File.Exists(JournalPath))
+                {
+                    return new List<JournalKey>();
+                }
+
+                var journal = System.Text.Json.JsonSerializer.Deserialize<JournalFile>(
+                    File.ReadAllText(JournalPath), ReadOptions);
+                return journal?.Items ?? new List<JournalKey>();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[KeycardPouch] Raid journal could not be read: " + ex.Message);
+                return new List<JournalKey>();
+            }
+        }
+
+        internal static void Clear()
+        {
+            try
+            {
+                if (File.Exists(JournalPath))
+                {
+                    File.Delete(JournalPath);
+                }
+                var temporary = JournalPath + ".tmp";
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[KeycardPouch] Raid journal could not be cleared: " + ex.Message);
+            }
+        }
+
+        private static string? SlotName(int gridIndex)
+        {
+            if (gridIndex >= 0 && gridIndex < LegacyGridTitles.Length)
+            {
+                return LegacyGridTitles[gridIndex];
+            }
+
+            var extraIndex = gridIndex - LegacyGridTitles.Length;
+            return extraIndex >= 0 && extraIndex < LegacyExtraAnyKeyTitles.Length
+                ? LegacyExtraAnyKeyTitles[extraIndex]
+                : null;
+        }
+
+        internal static Item? CreateItem(JournalKey entry, Item pouch, List<Item> currentItems)
+        {
+            if (entry == null || string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Template)
+                || pouch == null || Json == null)
+            {
+                return null;
+            }
+
+            var slotName = SlotName(entry.GridIndex);
+            if (slotName == null)
+            {
+                Console.WriteLine($"[KeycardPouch] Raid journal item {entry.Id} has an unknown pouch page {entry.GridIndex}.");
+                return null;
+            }
+
+            // Pouch grids are 5x6 and every journal entry is a one-cell key. Keep its
+            // recorded cell when available; otherwise use the first free cell so a
+            // restored item can never overlap a key that survived or another restore.
+            const int width = 5;
+            const int height = 6;
+            var occupied = new bool[width, height];
+            var pouchId = pouch.Id.ToString();
+            foreach (var item in currentItems)
+            {
+                if (item == null || item.ParentId != pouchId || !string.Equals(item.SlotId, slotName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (item.Location.HasValue
+                    && item.Location.Value.Value is ItemLocation location
+                    && location.X is int x && location.Y is int y
+                    && x >= 0 && x < width && y >= 0 && y < height)
+                {
+                    occupied[x, y] = true;
+                }
+            }
+
+            var cellX = entry.X;
+            var cellY = entry.Y;
+            if (cellX < 0 || cellX >= width || cellY < 0 || cellY >= height || occupied[cellX, cellY])
+            {
+                cellX = -1;
+                cellY = -1;
+                for (var y = 0; y < height && cellY < 0; y++)
+                {
+                    for (var x = 0; x < width; x++)
+                    {
+                        if (!occupied[x, y])
+                        {
+                            cellX = x;
+                            cellY = y;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (cellX < 0 || cellY < 0)
+            {
+                Console.WriteLine($"[KeycardPouch] No free pouch cell for journaled key {entry.Id} on page {slotName}.");
+                return null;
+            }
+
+            var json =
+                "{\"_id\":" + System.Text.Json.JsonSerializer.Serialize(entry.Id)
+                + ",\"_tpl\":" + System.Text.Json.JsonSerializer.Serialize(entry.Template)
+                + ",\"parentId\":" + System.Text.Json.JsonSerializer.Serialize(pouchId)
+                + ",\"slotId\":" + System.Text.Json.JsonSerializer.Serialize(slotName)
+                + ",\"location\":{\"x\":" + cellX
+                + ",\"y\":" + cellY
+                + ",\"r\":" + (entry.R != 0 ? 1 : 0) + "}"
+                + ",\"upd\":{\"SpawnedInSession\":false,\"Key\":{\"NumberOfUsages\":" + Math.Max(0, entry.Uses) + "}}}";
+
+            try
+            {
+                return Json.Deserialize<Item>(json);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[KeycardPouch] Raid journal item {entry.Id} could not be rebuilt: " + ex.Message);
+                return null;
+            }
+        }
+
+        internal sealed class JournalFile
+        {
+            public int Version { get; set; }
+            public int WorldId { get; set; }
+            public string? SavedAtUtc { get; set; }
+            public List<JournalKey>? Items { get; set; }
+        }
+
+        internal sealed class JournalKey
+        {
+            public string? Id { get; set; }
+            public string? Template { get; set; }
+            public int GridIndex { get; set; }
+            public int X { get; set; }
+            public int Y { get; set; }
+            public int R { get; set; }
+            public bool SpawnedInSession { get; set; }
+            public int Uses { get; set; }
+        }
+    }
+
+    /// <summary>
     /// SPT 5.0 death guard: save the pouch subtree from the server profile before
     /// HandlePostRaidPmc, and merge it back after the original method if the
     /// client's post-raid profile (and therefore SetInventory/DeleteInventory)
@@ -745,16 +935,21 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
         private static List<Item> _clientPouch;
         [ThreadStatic]
         private static HashSet<string> _keepPouchIds;
+        [ThreadStatic]
+        private static List<RaidJournalStore.JournalKey>? _journalKeys;
 
         public static void Prefix(SptProfile fullServerProfile, bool isDead, EndLocalRaidRequestData request)
         {
             _preRaidPouch = null;
             _clientPouch = null;
             _keepPouchIds = null;
+            _journalKeys = null;
             if (!isDead)
             {
                 return;
             }
+
+            _journalKeys = RaidJournalStore.Read();
 
             try
             {
@@ -791,8 +986,20 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                     keep.Add(item.Id.ToString());
                 }
             }
+            // Also exempt keys that the client journal says were in the pouch during
+            // this raid, even if the pre-raid/server or client snapshot missed one.
+            if (_journalKeys.Count > 0)
+            {
+                foreach (var entry in _journalKeys)
+                {
+                    if (!string.IsNullOrWhiteSpace(entry?.Id))
+                    {
+                        keep.Add(entry.Id);
+                    }
+                }
+            }
             _keepPouchIds = keep;
-            Console.WriteLine($"[KeycardPouch] Death precheck captured {_preRaidPouch?.Count ?? 0} pre-raid and {_clientPouch?.Count ?? 0} client post-raid pouch item(s).");
+            Console.WriteLine($"[KeycardPouch] Death precheck captured {_preRaidPouch?.Count ?? 0} pre-raid, {_clientPouch?.Count ?? 0} client post-raid pouch item(s), and {_journalKeys.Count} journaled key(s).");
         }
 
         // IsItemKeptAfterDeath is called by SPT's DeleteInventory for every item. Exempt the
@@ -814,9 +1021,14 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
         {
             var preRaidPouch = _preRaidPouch;
             var clientPouch = _clientPouch;
+            var journalKeys = _journalKeys;
             _preRaidPouch = null;
             _clientPouch = null;
             _keepPouchIds = null;
+            _journalKeys = null;
+            // The journal covers exactly one raid. Clear it for successful extracts too,
+            // so a later death can never restore stale keys from an earlier raid.
+            RaidJournalStore.Clear();
             if (!isDead)
             {
                 return;
@@ -870,6 +1082,8 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                     }
                 }
 
+                RestoreJournalKeys(items, ids, journalKeys, ref added);
+
                 if (added > 0)
                 {
                     Console.WriteLine($"[KeycardPouch] Restored {added} pouch-related item(s) after death settlement (pre-raid snapshot + client post-raid pouch).");
@@ -883,6 +1097,56 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
             {
                 Console.WriteLine("[KeycardPouch] Death-retention pouch patch error: " + ex);
             }
+        }
+
+        private static int RestoreJournalKeys(
+            List<Item> items,
+            HashSet<string> ids,
+            List<RaidJournalStore.JournalKey>? journalKeys,
+            ref int added)
+        {
+            if (journalKeys == null || journalKeys.Count == 0)
+            {
+                return 0;
+            }
+
+            var pouch = items.FirstOrDefault(item => item != null && item.Template == PouchId);
+            if (pouch == null)
+            {
+                Console.WriteLine("[KeycardPouch] Raid journal found no pouch in the post-raid profile; skipped restoration.");
+                return 0;
+            }
+
+            var restored = 0;
+            foreach (var entry in journalKeys)
+            {
+                if (entry == null || string.IsNullOrWhiteSpace(entry.Id) || ids.Contains(entry.Id))
+                {
+                    continue;
+                }
+
+                var rebuilt = RaidJournalStore.CreateItem(entry, pouch, items);
+                if (rebuilt == null)
+                {
+                    continue;
+                }
+
+                items.Add(rebuilt);
+                ids.Add(entry.Id);
+                added++;
+                restored++;
+            }
+
+            if (restored > 0)
+            {
+                Console.WriteLine($"[KeycardPouch] Raid journal restored {restored} lost key(s).");
+            }
+            else
+            {
+                Console.WriteLine("[KeycardPouch] Raid journal keys are all still present; nothing to restore.");
+            }
+
+            return restored;
         }
 
         private static List<Item> CapturePouchTree(PmcData? pmc)
