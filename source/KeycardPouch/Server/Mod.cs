@@ -25,7 +25,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Keycard Pouch / 钥匙卡包";
     public string Author { get; init; } = "local";
     public List<string> Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.5.2", false);
+    public SemanticVersioning.Version Version { get; init; } = new("1.6.0", false);
     public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0", false);
     public bool HasPrepatcher { get; init; }
     public List<string> Incompatibilities { get; init; }
@@ -106,13 +106,11 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
     };
 
     private static readonly object Gate = new();
-    private bool _databaseReady;
-
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         RaidJournalStore.Json = jsonUtil;
         BuildTemplates();
-        _databaseReady = true;
+        Console.WriteLine("[KeycardPouch] Version 1.6.0: lossless duplicate reconciliation enabled; periodic inventory Ensure disabled.");
         var harmony = new Harmony("local.spt.keycardpouch");
         harmony.Patch(
             AccessTools.Method(typeof(SaveServer), nameof(SaveServer.LoadProfileAsync)),
@@ -175,11 +173,8 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
 
     public Task<bool> OnUpdateAsync(long time, CancellationToken cancellationToken)
     {
-        if (_databaseReady)
-        {
-            EnsureAll();
-        }
-
+        // Never mutate a live inventory on a periodic tick. Startup and profile loading still
+        // call EnsureAll(), and death settlement is reconciled explicitly in DeathGuard.
         return Task.FromResult(true);
     }
 
@@ -620,6 +615,24 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                 return;
             }
 
+            if (pouches.Count > 1)
+            {
+                // 1.5.2 kept the first seated pouch and deleted every other subtree. During death
+                // settlement the first one can be a freshly generated empty replacement. Merge all
+                // contents into the richest pouch and never delete until every child has a new home.
+                var outcome = PouchReconciliation.Reconcile(inventory);
+                if (outcome.Success)
+                {
+                    Console.WriteLine($"[KeycardPouch] Merged duplicate pouches safely: {outcome.Detail}.");
+                }
+                else
+                {
+                    Console.WriteLine($"[KeycardPouch] Duplicate pouches left untouched to prevent item loss: {outcome.Detail}.");
+                }
+
+                return;
+            }
+
             // The pouch is locked to the equipment grid. If something moved it out, put it back.
             var seated = pouches.FirstOrDefault(item => item.ParentId == equipmentId && item.SlotId == HolderGridName);
             if (seated == null)
@@ -636,22 +649,6 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                 Console.WriteLine("[KeycardPouch] The pouch was moved out of its fixed slot; restored it.");
             }
 
-            // Insurance used to mail a second pouch into the stash. It is not the one on the
-            // body, so remove it and anything copied inside it. The seated pouch stays.
-            var removedPouches = 0;
-            var removedContents = 0;
-            foreach (var extra in pouches.Where(item => !ReferenceEquals(item, seated)).ToList())
-            {
-                var removed = RemoveSubtree(inventory, extra);
-                removedPouches++;
-                removedContents += Math.Max(0, removed - 1);
-            }
-
-            if (removedPouches > 0)
-            {
-                Console.WriteLine(
-                    $"[KeycardPouch] Removed {removedPouches} extra pouch(es) not on the player, along with {removedContents} item(s) inside. The equipped pouch was kept.");
-            }
         }
     }
 
@@ -670,24 +667,6 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
                 R = ItemRotation.Horizontal,
             },
         };
-    }
-
-    private static int RemoveSubtree(BotBaseInventory inventory, Item root)
-    {
-        var ids = new HashSet<string> { root.Id.ToString() };
-        bool grew;
-        do
-        {
-            grew = false;
-            foreach (var item in inventory.Items)
-            {
-                if (item.ParentId == null || !ids.Contains(item.ParentId)) continue;
-                if (ids.Add(item.Id.ToString())) grew = true;
-            }
-        }
-        while (grew);
-
-        return inventory.Items.RemoveAll(item => ids.Contains(item.Id.ToString()));
     }
 
     private static MongoId NewMongoId()
@@ -1018,6 +997,45 @@ public class PouchLoader(TemplateTable templates, LocaleTable locales, SaveServe
         }
 
         public static void Postfix(SptProfile fullServerProfile, bool isDead, EndLocalRaidRequestData request)
+        {
+            try
+            {
+                RestoreAfterDeath(fullServerProfile, isDead, request);
+            }
+            finally
+            {
+                // The server may have produced a fresh replacement before the original pouch was
+                // restored. Merge both trees before the next request can persist this profile.
+                ReconcileAfterDeath(fullServerProfile);
+            }
+        }
+
+        private static void ReconcileAfterDeath(SptProfile fullServerProfile)
+        {
+            try
+            {
+                var outcome = PouchReconciliation.Reconcile(fullServerProfile?.CharacterData?.PmcData?.Inventory);
+                if (!outcome.HadDuplicates)
+                {
+                    return;
+                }
+
+                if (outcome.Success)
+                {
+                    Console.WriteLine($"[KeycardPouch] Death settlement merged duplicate pouches safely: {outcome.Detail}.");
+                }
+                else
+                {
+                    Console.WriteLine($"[KeycardPouch] Death settlement left duplicate pouches untouched to prevent item loss: {outcome.Detail}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[KeycardPouch] Death settlement duplicate reconciliation failed without deleting items: " + ex.Message);
+            }
+        }
+
+        private static void RestoreAfterDeath(SptProfile fullServerProfile, bool isDead, EndLocalRaidRequestData request)
         {
             var preRaidPouch = _preRaidPouch;
             var clientPouch = _clientPouch;
